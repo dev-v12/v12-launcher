@@ -1,16 +1,12 @@
 {
   "apps": [
     {
-      "id": "my-electron-app",
-      "name": "My Electron App",
-      "description": "Replace this entry with your Electron app.",
-      "manifest_url": "https://github.com/YOUR_GITHUB_USER/my-electron-app/releases/latest/download/latest.json"
-    },
-    {
-      "id": "my-rust-app",
-      "name": "My Rust App",
-      "description": "Replace this entry with your Rust app.",
-      "manifest_url": "https://github.com/YOUR_GITHUB_USER/my-rust-app/releases/latest/download/latest.json"
+      "id": "quant-view",
+      "name": "QuantView",
+      "tagline": "Order-flow trading for CME futures",
+      "description": "Replay CME futures market-by-order data and practise trading. Every order is simulated.",
+      "color": "#26D9BB",
+      "manifest_url": "https://github.com/dev-v12/quant-view-releases/releases/latest/download/latest.json"
     }
   ]
 }
