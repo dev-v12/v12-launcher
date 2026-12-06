@@ -64,6 +64,8 @@ jobs:
           lipo -create -output "$APP/Contents/MacOS/launcher" \
             target/aarch64-apple-darwin/release/launcher target/x86_64-apple-darwin/release/launcher
           sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          mkdir -p "$APP/Contents/Resources"
+          cp assets/icon/V12Launcher.icns "$APP/Contents/Resources/"
 
       - name: Sign and notarize (macOS)
         if: runner.os == 'macOS'

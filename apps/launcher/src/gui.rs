@@ -39,11 +39,15 @@ const MONTHS: [&str; 12] = [
 ];
 
 pub fn run(config: anyhow::Result<Config>) -> Result<(), String> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(PRODUCT_NAME)
+        .with_inner_size([1180.0, 800.0])
+        .with_min_inner_size([560.0, 420.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(PRODUCT_NAME)
-            .with_inner_size([1180.0, 800.0])
-            .with_min_inner_size([560.0, 420.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -58,6 +62,17 @@ pub fn run(config: anyhow::Result<Config>) -> Result<(), String> {
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// The icon for the title bar, taskbar and (when not run from the .app) the Dock. Drawn by
+/// scripts/make-icon.py; macOS gets the version with Apple's margin, like other Dock icons.
+fn window_icon() -> Option<egui::IconData> {
+    let png: &[u8] = if cfg!(target_os = "macos") {
+        include_bytes!("../../../assets/icon/icon-macos-256.png")
+    } else {
+        include_bytes!("../../../assets/icon/icon-256.png")
+    };
+    eframe::icon_data::from_png_bytes(png).ok()
 }
 
 enum Event {

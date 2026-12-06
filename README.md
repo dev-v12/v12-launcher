@@ -34,6 +34,7 @@ isn't limited to 60 requests an hour. The repositories holding the releases must
 |---|---|
 | `apps/launcher` | The launcher: window (egui) and command line. `src/config.rs`, `catalog.json` and `update-public-key.txt` are yours to edit |
 | `assets/fonts` | Archivo, Inter and Geist Mono (SIL Open Font License), bundled into the window |
+| `assets/icon` | The launcher's icon for macOS, Windows and the window. Redraw it with `python3 scripts/make-icon.py` |
 | `crates/launcher-core` | The update engine: signed manifests, verified downloads, safe unpacking, side-by-side installs, self-update. Rust apps use it too |
 | `tools/launcher-release` | The publishing tool: makes your key, packs builds, writes and signs `latest.json` |
 | `sdk/electron` | `launcher-updater.js`: the in-app update check for Electron apps, no dependencies |
