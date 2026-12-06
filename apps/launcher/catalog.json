@@ -1,0 +1,16 @@
+{
+  "apps": [
+    {
+      "id": "my-electron-app",
+      "name": "My Electron App",
+      "description": "Replace this entry with your Electron app.",
+      "manifest_url": "https://github.com/YOUR_GITHUB_USER/my-electron-app/releases/latest/download/latest.json"
+    },
+    {
+      "id": "my-rust-app",
+      "name": "My Rust App",
+      "description": "Replace this entry with your Rust app.",
+      "manifest_url": "https://github.com/YOUR_GITHUB_USER/my-rust-app/releases/latest/download/latest.json"
+    }
+  ]
+}

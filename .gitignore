@@ -1,0 +1,6 @@
+/target
+node_modules/
+# Signing keys: these belong in GitHub secrets and a password manager, never in git.
+update-signing-key.txt
+*-signing-key.txt
+.DS_Store

@@ -1,0 +1,155 @@
+# Releases the launcher itself. Push a tag that matches the version in Cargo.toml:
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# Every installed launcher then finds the update at
+# https://github.com/<you>/<this repo>/releases/latest/download/latest.json
+#
+# Secrets:
+#   UPDATE_SIGNING_KEY           required: the private key from `launcher-release keygen`
+#   APPLE_CERTIFICATE_P12        optional, all five for a signed and notarized macOS build:
+#   APPLE_CERTIFICATE_PASSWORD     base64 of your "Developer ID Application" .p12, its password,
+#   APPLE_ID                       your Apple ID, an app-specific password and your team ID.
+#   APPLE_APP_PASSWORD
+#   APPLE_TEAM_ID
+
+name: Release launcher
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-universal
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: ubuntu-latest
+            platform: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml and the public key is set
+        shell: bash
+        run: |
+          VERSION="${VERSION#v}"
+          CARGO_VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
+          if [ "$VERSION" != "$CARGO_VERSION" ]; then echo "Tag $VERSION doesn't match Cargo.toml $CARGO_VERSION"; exit 1; fi
+          if grep -q REPLACE apps/launcher/update-public-key.txt; then echo "Set apps/launcher/update-public-key.txt first"; exit 1; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Linux window libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libgl1-mesa-dev
+
+      - name: Build (macOS, universal .app)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release -p launcher --target aarch64-apple-darwin
+          cargo build --release -p launcher --target x86_64-apple-darwin
+          cargo build --release -p launcher-release
+          APP="dist/V12 Launcher.app"
+          mkdir -p "$APP/Contents/MacOS"
+          lipo -create -output "$APP/Contents/MacOS/launcher" \
+            target/aarch64-apple-darwin/release/launcher target/x86_64-apple-darwin/release/launcher
+          sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+
+      - name: Sign and notarize (macOS)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          APP="dist/V12 Launcher.app"
+          if [ -z "$APPLE_CERTIFICATE_P12" ]; then
+            echo "::warning::No Apple certificate: the macOS build is only ad-hoc signed, so Gatekeeper will warn people who download it."
+            codesign --force --sign - "$APP"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain"
+          echo "$APPLE_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p ci "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | awk '{print $2}')
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$APP"
+
+      - name: Build (Windows, Linux)
+        if: runner.os != 'macOS'
+        run: cargo build --release -p launcher -p launcher-release
+
+      # Windows: sign target/release/launcher.exe here (signtool or Azure Trusted Signing) so
+      # SmartScreen doesn't warn people who download it.
+
+      - name: Pack
+        shell: bash
+        run: |
+          OUT="out/launcher-$VERSION-${{ matrix.platform }}"
+          case "${{ matrix.platform }}" in
+            macos-*)   target/release/launcher-release pack "dist/V12 Launcher.app" "$OUT.tar.gz"
+                       echo "V12 Launcher.app/Contents/MacOS/launcher" > "out/${{ matrix.platform }}.exec" ;;
+            windows-*) target/release/launcher-release pack target/release/launcher.exe "$OUT.zip"
+                       echo "launcher.exe" > "out/${{ matrix.platform }}.exec" ;;
+            linux-*)   target/release/launcher-release pack target/release/launcher "$OUT.tar.gz"
+                       echo "launcher" > "out/${{ matrix.platform }}.exec" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}
+          path: out/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: cargo build --release -p launcher-release
+      - name: Write and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARGS=()
+          for EXEC_FILE in out/*.exec; do
+            PLATFORM=$(basename "$EXEC_FILE" .exec)
+            ARCHIVE=$(ls out/launcher-"$VERSION"-"$PLATFORM".tar.gz out/launcher-"$VERSION"-"$PLATFORM".zip 2>/dev/null | head -1)
+            ARGS+=(--build "$PLATFORM" "$ARCHIVE" "$(cat "$EXEC_FILE")")
+          done
+          target/release/launcher-release manifest --app launcher --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --notes "See https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ARGS[@]}" --out out
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Uploaded as a draft first, so `latest/download/latest.json` never points at a release
+          # whose files are still uploading.
+          gh release create "$GITHUB_REF_NAME" out/*.tar.gz out/*.zip out/latest.json out/latest.json.sig \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

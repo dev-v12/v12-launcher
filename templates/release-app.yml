@@ -1,0 +1,125 @@
+# Copy this file into an app's repository as .github/workflows/release.yml, then edit the
+# lines marked EDIT. To publish an update, bump the app's version and push a matching tag:
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#
+# The launcher (and the app's own update check) find it within the hour, or at once with
+# "Check for updates".
+#
+# Secrets in the app's repository:
+#   UPDATE_SIGNING_KEY   the private key from `launcher-release keygen` (the same for every app)
+#
+# Electron: for signed macOS/Windows builds, give electron-builder its usual secrets
+# (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID, …).
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  APP_ID: my-electron-app                            # EDIT: the id in the launcher's catalog.json
+  LAUNCHER_REPO: dev-v12/v12-launcher           # EDIT: where the launcher's code lives
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # EDIT `dist` (what your build produces), `name` (the top folder in the archive) and
+          # `exec` (the program to start, inside the archive) for your app.
+          - os: macos-latest
+            platform: macos-aarch64
+            ext: tar.gz
+            build: npx electron-builder --mac --arm64 --dir --publish never
+            dist: dist/mac-arm64/My App.app
+            name: My App.app
+            exec: My App.app/Contents/MacOS/My App
+          - os: windows-latest
+            platform: windows-x86_64
+            ext: zip
+            build: npx electron-builder --win --x64 --dir --publish never
+            dist: dist/win-unpacked
+            name: my-app
+            exec: my-app/My App.exe
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            ext: tar.gz
+            build: npx electron-builder --linux --x64 --dir --publish never
+            dist: dist/linux-unpacked
+            name: my-app
+            exec: my-app/my-app
+          # Rust app instead? Replace the three entries' fields with, for example:
+          #   build: cargo build --release
+          #   dist: target/release/my-rust-app        (my-rust-app.exe on Windows)
+          #   name: my-rust-app                       (my-rust-app.exe on Windows)
+          #   exec: my-rust-app                       (my-rust-app.exe on Windows)
+          # and remove the Node steps below.
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Build
+        shell: bash
+        run: ${{ matrix.build }}
+
+      - name: Install the release tool
+        run: cargo install --locked --git https://github.com/${{ env.LAUNCHER_REPO }} launcher-release
+
+      - name: Pack
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          launcher-release pack "${{ matrix.dist }}" "out/$APP_ID-$VERSION-${{ matrix.platform }}.${{ matrix.ext }}" --name "${{ matrix.name }}"
+          echo "${{ matrix.exec }}" > "out/${{ matrix.platform }}.exec"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}
+          path: out/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Install the release tool
+        run: cargo install --locked --git https://github.com/${{ env.LAUNCHER_REPO }} launcher-release
+      - name: Write and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARGS=()
+          for EXEC_FILE in out/*.exec; do
+            PLATFORM=$(basename "$EXEC_FILE" .exec)
+            ARCHIVE=$(ls out/"$APP_ID-$VERSION-$PLATFORM".tar.gz out/"$APP_ID-$VERSION-$PLATFORM".zip 2>/dev/null | head -1)
+            ARGS+=(--build "$PLATFORM" "$ARCHIVE" "$(cat "$EXEC_FILE")")
+          done
+          launcher-release manifest --app "$APP_ID" --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --notes "See https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ARGS[@]}" --out out
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A draft first, so `latest/download/latest.json` never points at a half-uploaded release.
+          shopt -s nullglob
+          gh release create "$GITHUB_REF_NAME" out/*.tar.gz out/*.zip out/latest.json out/latest.json.sig \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
