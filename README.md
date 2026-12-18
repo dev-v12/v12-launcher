@@ -46,7 +46,10 @@ You only see these warnings once. Apps the launcher installs open without them.
   click **Update**, or **Update all**.
 - The launcher checks for updates every hour and when you click the refresh button. In
   **Settings** you can check more or less often, or turn on **Install updates automatically**.
-- When a new version of the launcher itself is ready, it shows a **Restart** button.
+- The launcher keeps itself up to date: a new version downloads in the background and installs
+  when you quit the launcher. It's also listed in **Updates**, where **Restart to update**
+  installs it straight away. Your apps aren't affected. (Version 0.1.1 and earlier show only a
+  **Restart** button under the bell for it.)
 - Each app's **…** menu can take it back to the version before an update, or uninstall it.
 - No administrator password is needed: apps are installed for your user only, in
   `~/Library/Application Support/V12Launcher/apps` (Mac) or
