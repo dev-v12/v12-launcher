@@ -1,0 +1,41 @@
+name: Fetch the code
+description: Fetches the launcher's code into src/ with a read-only key, then removes the key.
+inputs:
+  repo:
+    description: Where the code is
+    required: true
+  ssh-key:
+    description: The read-only key
+    required: true
+  ref:
+    description: Branch, tag or commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch the code
+      shell: bash
+      env:
+        SRC_REPO: ${{ inputs.repo }}
+        SRC_KEY: ${{ inputs.ssh-key }}
+        REF: ${{ inputs.ref }}
+      run: |
+        # $HOME, not $RUNNER_TEMP: on Windows only $HOME is a path Git's ssh reads as is.
+        mkdir -p "$HOME/.source"
+        KEY="$HOME/.source/key"
+        HOSTS="$HOME/.source/known_hosts"
+        printf '%s\n' "$SRC_KEY" > "$KEY"
+        chmod 600 "$KEY"
+        # GitHub's published host key, so nothing else can pose as it.
+        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$HOSTS"
+        export GIT_SSH_COMMAND="ssh -i '$KEY' -o IdentitiesOnly=yes -o UserKnownHostsFile='$HOSTS' -o StrictHostKeyChecking=yes"
+        git init -q src
+        git -C src remote add origin "$SRC_REPO"
+        if ! git -C src fetch -q --depth 1 origin "$REF"; then
+          rm -f "$KEY"
+          echo "::error::Couldn't fetch $REF. Does it exist, and does the access key still work?"
+          exit 1
+        fi
+        rm -f "$KEY"
+        git -C src checkout -q FETCH_HEAD
+        echo "Building commit $(git -C src rev-parse --short=10 HEAD)"

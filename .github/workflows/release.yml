@@ -1,0 +1,217 @@
+# Builds V12 Launcher and publishes it here. The code is never stored in this repository, its
+# artifacts or caches, and build messages are printed in short form.
+
+name: Release
+
+run-name: V12 Launcher ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.2.0 (must match Cargo.toml)"
+        required: true
+      ref:
+        description: "Branch, tag or commit to build (empty: the tag v<version>)"
+        required: false
+        default: ""
+      publish:
+        description: "Publish the release (untick for a test build)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  SOURCE_REF: ${{ inputs.ref }}
+  CARGO_TERM_COLOR: always
+  # Warnings would print lines of code into the public log.
+  RUSTFLAGS: --cap-lints=allow
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Apple Silicon Macs only; built on an Intel runner, compiled for Apple Silicon.
+          - os: macos-26-intel
+            platform: macos-aarch64
+          - os: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The version must look like 1.2.0"; exit 1
+          fi
+          REF="${SOURCE_REF:-v$VERSION}"
+          if [[ ! "$REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::The ref may only hold letters, digits and . _ / -"; exit 1
+          fi
+          echo "REF=$REF" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/fetch-source
+        with:
+          repo: ${{ secrets.LAUNCHER_SRC_REPO }}
+          ssh-key: ${{ secrets.LAUNCHER_SRC_SSH_KEY }}
+          ref: ${{ env.REF }}
+
+      - name: Check the version in Cargo.toml and the public key
+        working-directory: src
+        run: |
+          CARGO_VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
+          if [ "$CARGO_VERSION" != "$VERSION" ]; then
+            echo "::error::Cargo.toml at $REF says $CARGO_VERSION, not $VERSION. Change one so they match."
+            exit 1
+          fi
+          if grep -q REPLACE apps/launcher/update-public-key.txt; then
+            echo "::error::The update public key isn't set"; exit 1
+          fi
+
+      - name: Build (macOS, Apple Silicon .app)
+        if: runner.os == 'macOS'
+        working-directory: src
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --release --locked -p launcher --target aarch64-apple-darwin --message-format short
+          cargo build --release --locked -p launcher-release --message-format short
+          APP="dist/V12 Launcher.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/aarch64-apple-darwin/release/launcher "$APP/Contents/MacOS/launcher"
+          ARCHS=$(lipo -archs "$APP/Contents/MacOS/launcher")
+          if [ "$ARCHS" != arm64 ]; then echo "::error::expected arm64, got $ARCHS"; exit 1; fi
+          sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          cp assets/icon/V12Launcher.icns "$APP/Contents/Resources/"
+
+      - name: Sign and notarize (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          APP="dist/V12 Launcher.app"
+          if [ -z "$APPLE_CERTIFICATE_P12" ]; then
+            echo "::warning::No Apple certificate: the macOS build is only ad-hoc signed, so Gatekeeper warns people who download it."
+            codesign --force --sign - "$APP"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain"
+          echo "$APPLE_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p ci "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | awk '{print $2}')
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$APP"
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        working-directory: src
+        run: cargo build --release --locked -p launcher -p launcher-release --message-format short
+
+      # Windows: sign src/target/release/launcher.exe here (signtool or Azure Trusted Signing)
+      # so SmartScreen doesn't warn people who download it.
+
+      - name: Pack
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p out
+          TOOL=src/target/release/launcher-release
+          OUT="out/launcher-$VERSION-$PLATFORM"
+          case "$PLATFORM" in
+            macos-*)   "$TOOL" pack "src/dist/V12 Launcher.app" "$OUT.tar.gz"
+                       echo "V12 Launcher.app/Contents/MacOS/launcher" > "out/$PLATFORM.exec" ;;
+            windows-*) "$TOOL" pack src/target/release/launcher.exe "$OUT.zip"
+                       echo "launcher.exe" > "out/$PLATFORM.exec" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}
+          path: out/*
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check this version isn't released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::v$VERSION is already released. Raise the version to publish again."
+            exit 1
+          fi
+          echo "REF=${SOURCE_REF:-v$VERSION}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/fetch-source
+        with:
+          repo: ${{ secrets.LAUNCHER_SRC_REPO }}
+          ssh-key: ${{ secrets.LAUNCHER_SRC_SSH_KEY }}
+          ref: ${{ env.REF }}
+
+      - name: Build the release tool
+        working-directory: src
+        run: cargo build --release --locked -p launcher-release --message-format short
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Write and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          ARGS=()
+          for EXEC_FILE in out/*.exec; do
+            PLATFORM=$(basename "$EXEC_FILE" .exec)
+            ARCHIVE=""
+            for EXT in tar.gz zip; do
+              if [ -f "out/launcher-$VERSION-$PLATFORM.$EXT" ]; then ARCHIVE="out/launcher-$VERSION-$PLATFORM.$EXT"; fi
+            done
+            ARGS+=(--build "$PLATFORM" "$ARCHIVE" "$(cat "$EXEC_FILE")")
+          done
+          src/target/release/launcher-release manifest --app launcher --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/" \
+            --notes "V12 Launcher $VERSION" \
+            --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ARGS[@]}" --out out
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A draft first, so `latest/download/latest.json` never points at a half-uploaded release.
+          shopt -s nullglob
+          gh release create "v$VERSION" out/*.tar.gz out/*.zip out/latest.json out/latest.json.sig \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "V12 Launcher $VERSION" \
+            --notes "V12 Launcher $VERSION" --draft
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
