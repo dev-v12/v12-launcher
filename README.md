@@ -52,18 +52,6 @@ You only see these warnings once. Apps the launcher installs open without them.
   `~/Library/Application Support/V12Launcher/apps` (Mac) or
   `%LOCALAPPDATA%\V12Launcher\apps` (Windows).
 
-It also works from a terminal. On a Mac the program is
-`/Applications/V12 Launcher.app/Contents/MacOS/launcher`; on Windows it is `launcher.exe`.
-
-```text
-launcher --list                  installed and latest versions of every app
-launcher --install <app>         install or update an app (for example quant-view)
-launcher --open <app>            open an app
-launcher --rollback <app>        go back to the version before
-launcher --uninstall <app>       remove an app
-launcher --self-update           update the launcher
-```
-
 ## Removing the launcher
 
 Uninstall your apps first (each app's **…** menu → **Uninstall**), then:
