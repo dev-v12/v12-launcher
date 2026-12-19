@@ -9,6 +9,7 @@ itself.
 | App | What it is |
 |---|---|
 | [QuantView](https://github.com/dev-v12/quant-view-releases) | Order-flow trading for CME futures: replay market-by-order data and practise trading. Every order is simulated. |
+| [DESK](https://github.com/dev-v12/desk-releases) | AI agent workspace: work with an AI agent on your files and projects. Bring your own OpenRouter key. Macs with Apple Silicon only for now. |
 
 ## Download
 
