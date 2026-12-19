@@ -28,9 +28,9 @@ them.
 **Mac**
 
 1. Open the downloaded file. It unpacks to **V12 Launcher**; drag it into **Applications**.
-2. Open it. The first time, macOS says it can't check the app for malicious software, because
-   the launcher isn't notarized by Apple yet. Click **Done**, then open **System Settings →
-   Privacy & Security**, scroll down and click **Open Anyway** next to V12 Launcher.
+2. Open it. The first time, macOS asks whether you want to open an app downloaded from the
+   internet: click **Open**. The launcher is notarized by Apple, so there's nothing else to
+   allow.
 
 **Windows**
 
@@ -39,7 +39,7 @@ them.
 2. Open it. The first time, Windows may show "Windows protected your PC", because the launcher
    isn't signed with a code-signing certificate yet. Click **More info**, then **Run anyway**.
 
-You only see these warnings once. Apps the launcher installs open without them.
+You only see these questions once. Apps the launcher installs open without them.
 
 ## Using it
 
