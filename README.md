@@ -56,6 +56,15 @@ You only see these questions once. Apps the launcher installs open without them.
   `~/Library/Application Support/V12Launcher/apps` (Mac) or
   `%LOCALAPPDATA%\V12Launcher\apps` (Windows).
 
+## If the launcher can't update itself (Mac)
+
+If the launcher says it couldn't update and the message mentions **AppTranslocation**, it was
+opened from where it was downloaded instead of from Applications. macOS then runs it from a
+read-only copy, which can't be updated. Quit the launcher, drag **V12 Launcher** into
+**Applications** in Finder, open it from there, and update it from **Updates** as usual.
+
+From version 0.2.4 on, the launcher updates itself wherever you keep it.
+
 ## Removing the launcher
 
 Uninstall your apps first (each app's **…** menu → **Uninstall**), then:
